@@ -179,12 +179,28 @@ daptin-cli related document <ref_id> user_account_id
 daptin-cli related world <ref_id> usergroup_id --page-size 100 --page 2
 daptin-cli related world <ref_id> usergroup_id --all --page-size 100 --max-pages 100
 
-# Set attributes on the generated relationship row while relating
-daptin-cli relate world <document_world_ref> usergroup_id <users_group_ref> permission=1032192
+# Create or update one resource's grant with an explicit Viewer mask
+daptin-cli --scoped-relationships relate document <document_ref> usergroup_id <group_ref> permission=49152
 
-# Update attributes on an existing relationship row
-daptin-cli update-relation world <document_world_ref> usergroup_id <users_group_ref> permission=1032192
+# Update an existing grant if its mask is still 49152
+daptin-cli --scoped-relationships update-relation document <document_ref> usergroup_id <group_ref> permission=180224 expected_permission=49152
+
+# Read the stored mask by matching relation_reference_id to the group reference
+daptin-cli related document <document_ref> usergroup_id --columns relation_reference_id,permission
 ```
+
+Relationship attribute writes require Daptin **v0.13.79 or a compatible server**.
+Enable `--scoped-relationships` after confirming server support. Attribute
+writes target one link through the public relationship endpoint. For group
+grants, `relate` creates the link with the supplied mask or updates an existing
+link. `update-relation` requires an existing link. With `expected_permission`,
+a missing link or a changed mask returns HTTP 409. Group masks accept Group
+permission bits. Use `permission=0` to clear a grant while keeping the link,
+or `unrelate` to remove it.
+
+Identifier-only `relate` and `unrelate` use the server's regular relationship
+operations without the flag. Use the explicit-mask form to create grants with
+the intended permissions in a single request.
 
 ## Actions
 

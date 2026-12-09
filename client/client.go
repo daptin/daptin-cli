@@ -24,6 +24,9 @@ type ExtendedClient struct {
 	AuthToken string
 	HTTP      *resty.Client
 	Debug     bool
+
+	// ScopedRelationships enables attribute writes on v0.13.79 or a compatible server.
+	ScopedRelationships bool
 }
 
 func New(endpoint, authToken string, debug bool) *ExtendedClient {

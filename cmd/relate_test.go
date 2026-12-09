@@ -2,107 +2,61 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/daptin/daptin-cli/client"
 	"github.com/daptin/daptin-cli/config"
 )
 
-func TestRelateWithAttributes(t *testing.T) {
-	step := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		step++
-		w.Header().Set("Content-Type", "application/json")
+func TestScopedRelationCommands(t *testing.T) {
+	for command, method := range map[string]string{"relate": http.MethodPost, "update-relation": http.MethodPatch} {
+		t.Run(command, func(t *testing.T) {
+			requests := make(chan struct{}, 4)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests <- struct{}{}
+				if r.Method != method || r.URL.Path != "/api/world/doc-ref/relationships/usergroup_id" {
+					t.Errorf("unexpected relation request: %s %s", r.Method, r.URL.Path)
+				}
+				if r.Header.Get("Content-Type") != "application/vnd.api+json" {
+					t.Error("expected JSON:API content type")
+				}
+				var body struct {
+					Data []struct {
+						Type       string
+						ID         string
+						Attributes map[string]int64
+					}
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if len(body.Data) != 1 || body.Data[0].Type != "usergroup" || body.Data[0].ID != "users-ref" {
+					t.Errorf("unexpected target: %#v", body.Data)
+				} else if attrs := body.Data[0].Attributes; len(attrs) != 2 || attrs["permission"] != 49152 || attrs["expected_permission"] != 0 {
+					t.Errorf("unexpected grant attributes: %#v", attrs)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
 
-		switch step {
-		case 1:
-			if r.Method != http.MethodPatch || r.URL.Path != "/api/world/doc-ref/relationships/usergroup_id" {
-				t.Fatalf("unexpected relation request: %s %s", r.Method, r.URL.Path)
+			args := []string{command, "world", "doc-ref", "usergroup_id", "users-ref", "permission=49152", "expected_permission=0"}
+			app := NewApp(&config.Config{}, "test")
+			err := app.Run(append([]string{"daptin", "--quiet", "--endpoint", server.URL}, args...))
+			if !errors.Is(err, client.ErrScopedRelationshipsUnsupported) || len(requests) != 0 {
+				t.Fatalf("expected unsupported operation before any request, got %v and %d requests", err, len(requests))
 			}
-			var body map[string]interface{}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode relation body: %v", err)
-			}
-			data := body["data"].([]interface{})[0].(map[string]interface{})
-			if data["type"] != "usergroup" || data["id"] != "users-ref" {
-				t.Fatalf("unexpected relation data: %#v", data)
-			}
-			w.WriteHeader(http.StatusNoContent)
-		case 2:
-			if r.Method != http.MethodGet || r.URL.Path != "/api/world/doc-ref/usergroup_id" {
-				t.Fatalf("unexpected related request: %s %s", r.Method, r.URL.Path)
-			}
-			_, _ = w.Write([]byte(`{"data":[{"id":"relation-ref","type":"usergroup","attributes":{"reference_id":"relation-ref","world_id":"doc-ref","relation_reference_id":"users-ref"}}]}`))
-		case 3:
-			if r.Method != http.MethodPatch || r.URL.Path != "/api/world_world_id_has_usergroup_usergroup_id/relation-ref" {
-				t.Fatalf("unexpected relation update request: %s %s", r.Method, r.URL.Path)
-			}
-			var body map[string]interface{}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode relation update body: %v", err)
-			}
-			data := body["data"].(map[string]interface{})
-			attrs := data["attributes"].(map[string]interface{})
-			if attrs["permission"] != float64(1032192) {
-				t.Fatalf("expected numeric permission, got %#v", attrs["permission"])
-			}
-			_, _ = w.Write([]byte(`{"data":{"id":"relation-ref","type":"world_world_id_has_usergroup_usergroup_id","attributes":{"reference_id":"relation-ref","permission":1032192}}}`))
-		default:
-			t.Fatalf("unexpected extra request: %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer server.Close()
 
-	app := NewApp(&config.Config{}, "test")
-	err := app.Run([]string{"daptin", "--quiet", "--endpoint", server.URL, "relate", "world", "doc-ref", "usergroup_id", "users-ref", "permission=1032192"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if step != 3 {
-		t.Fatalf("expected 3 requests, got %d", step)
-	}
-}
-
-func TestUpdateRelationCommand(t *testing.T) {
-	step := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		step++
-		w.Header().Set("Content-Type", "application/json")
-
-		switch step {
-		case 1:
-			if r.Method != http.MethodGet || r.URL.Path != "/api/world/doc-ref/usergroup_id" {
-				t.Fatalf("unexpected related request: %s %s", r.Method, r.URL.Path)
+			app = NewApp(&config.Config{}, "test")
+			err = app.Run(append([]string{"daptin", "--quiet", "--endpoint", server.URL, "--scoped-relationships"}, args...))
+			if err != nil || len(requests) != 1 {
+				t.Fatalf("expected one successful request, got %v and %d requests", err, len(requests))
 			}
-			_, _ = w.Write([]byte(`{"data":[{"id":"relation-ref","type":"usergroup","attributes":{"reference_id":"relation-ref","world_id":"doc-ref","relation_reference_id":"users-ref"}}]}`))
-		case 2:
-			if r.Method != http.MethodPatch || r.URL.Path != "/api/world_world_id_has_usergroup_usergroup_id/relation-ref" {
-				t.Fatalf("unexpected relation update request: %s %s", r.Method, r.URL.Path)
-			}
-			var body map[string]interface{}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode relation update body: %v", err)
-			}
-			data := body["data"].(map[string]interface{})
-			attrs := data["attributes"].(map[string]interface{})
-			if attrs["permission"] != float64(1032192) {
-				t.Fatalf("expected numeric permission, got %#v", attrs["permission"])
-			}
-			_, _ = w.Write([]byte(`{"data":{"id":"relation-ref","type":"world_world_id_has_usergroup_usergroup_id","attributes":{"reference_id":"relation-ref","permission":1032192}}}`))
-		default:
-			t.Fatalf("unexpected extra request: %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer server.Close()
-
-	app := NewApp(&config.Config{}, "test")
-	err := app.Run([]string{"daptin", "--quiet", "--endpoint", server.URL, "update-relation", "world", "doc-ref", "usergroup_id", "users-ref", "permission=1032192"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if step != 2 {
-		t.Fatalf("expected 2 requests, got %d", step)
+		})
 	}
 }
 

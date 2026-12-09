@@ -83,6 +83,7 @@ func newApp(cfg *config.Config, version string, loadConfig bool) *cli.App {
 			}
 
 			appCtx.Client = client.New(endpoint, authToken, c.Bool("debug"))
+			appCtx.Client.ScopedRelationships = c.Bool("scoped-relationships")
 			appCtx.Quiet = c.Bool("quiet")
 
 			if !appCtx.Quiet {
@@ -131,6 +132,10 @@ func newApp(cfg *config.Config, version string, loadConfig bool) *cli.App {
 				DefaultText: "http://localhost:6336",
 				Value:       "http://localhost:6336",
 				EnvVars:     []string{"DAPTIN_ENDPOINT"},
+			},
+			&cli.BoolFlag{
+				Name:  "scoped-relationships",
+				Usage: "Enable scoped relationship attribute writes for Daptin v0.13.79 or a compatible server",
 			},
 			&cli.BoolFlag{
 				Name:  "debug",

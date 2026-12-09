@@ -30,17 +30,13 @@ func relateCommand(appCtx *AppContext) *cli.Command {
 			}
 
 			slog.Info("relate", "entity", entity, "reference_id", refId, "relation", relation)
-			// Derive target type from relation column name (e.g., "usergroup_id" -> "usergroup")
-			targetType := client.RelationTargetType(relation)
-			slog.Debug("derived target type", "target_type", targetType)
-
-			if err := appCtx.Client.AddRelation(entity, refId, relation, targetType, targetRefId); err != nil {
-				return err
-			}
 			if len(attrs) > 0 {
-				if _, err := appCtx.Client.UpdateRelationAttributes(entity, refId, relation, targetRefId, attrs); err != nil {
-					return err
-				}
+				err = appCtx.Client.AddRelationWithAttributes(entity, refId, relation, targetRefId, attrs)
+			} else {
+				err = appCtx.Client.AddRelation(entity, refId, relation, client.RelationTargetType(relation), targetRefId)
+			}
+			if err != nil {
+				return err
 			}
 			fmt.Println("Related")
 			return nil
