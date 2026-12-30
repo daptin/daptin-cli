@@ -1,15 +1,84 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/daptin/daptin-cli/client"
+	"github.com/daptin/daptin-cli/config"
 )
+
+func TestRelatedOutput(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		data  string
+		rows  []map[string]string
+		quiet string
+	}{
+		{"to one", `{"id":"p1","attributes":{"name":"Project","reference_id":"ref1"}}`,
+			[]map[string]string{{"name": "Project", "reference_id": "ref1"}}, "ref1\n"},
+		{"identifier only", `{"type":"project","id":"p1"}`,
+			[]map[string]string{{"reference_id": "p1"}}, "p1\n"},
+		{"null", `null`, []map[string]string{}, ""},
+		{"to many", `[{"attributes":{"reference_id":"a","relation_reference_id":"link"}},{"attributes":{"reference_id":"b"}}]`,
+			[]map[string]string{{"reference_id": "a", "relation_reference_id": "link"}, {"reference_id": "b"}}, "a\nb\n"},
+		{"empty array", `[]`, []map[string]string{}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/vnd.api+json")
+				_, _ = fmt.Fprintf(w, `{"data":%s}`, tt.data)
+			}))
+			defer server.Close()
+
+			run := func(flags ...string) string {
+				t.Helper()
+				args := append([]string{"daptin", "--endpoint", server.URL}, flags...)
+				args = append(args, "related", "ticket", "t1", "project_id")
+				var err error
+				out := captureCRUDStdout(t, func() {
+					err = NewApp(&config.Config{}, "test").Run(args)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			var rows []map[string]string
+			if err := json.Unmarshal([]byte(run("--output", "json")), &rows); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(rows, tt.rows) {
+				t.Errorf("got JSON rows %#v, want %#v", rows, tt.rows)
+			}
+			if got := run("--quiet"); got != tt.quiet {
+				t.Errorf("got quiet output %q, want %q", got, tt.quiet)
+			}
+		})
+	}
+}
+
+func TestFindAllRelatedStopsAfterOneObject(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page[number]") != "1" {
+			t.Error("requested a second page for a to-one relationship")
+		}
+		_, _ = w.Write([]byte(`{"data":{"id":"p1","attributes":{"name":"Project"}}}`))
+	}))
+	defer server.Close()
+
+	appCtx := &AppContext{Client: client.New(server.URL, "", false)}
+	rows, err := findAllRelated(appCtx, "ticket", "t1", "project_id", 1, 1)
+	if err != nil || len(rows) != 1 || rows[0]["id"] != "p1" {
+		t.Fatalf("unexpected result: rows=%v err=%v", rows, err)
+	}
+}
 
 func TestFindAllRelatedCollectsBoundedPages(t *testing.T) {
 	server := relatedPaginationServer(t, 5)

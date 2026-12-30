@@ -37,8 +37,9 @@ func (e *ExtendedClient) FindRelated(entityName, referenceId, relationColumn str
 }
 
 type RelatedPage struct {
-	Rows []daptinClient.JsonApiObject
-	Meta map[string]interface{}
+	Rows  []daptinClient.JsonApiObject
+	Meta  map[string]interface{}
+	ToOne bool // An object or null is complete even when page size is one.
 }
 
 func (e *ExtendedClient) FindRelatedPage(entityName, referenceId, relationColumn string, parameters daptinClient.DaptinQueryParameters) (RelatedPage, error) {
@@ -57,19 +58,28 @@ func (e *ExtendedClient) FindRelatedPage(entityName, referenceId, relationColumn
 		return RelatedPage{}, fmt.Errorf("parse related response: %w", err)
 	}
 
-	data, ok := responseObject["data"].([]interface{})
+	data, ok := responseObject["data"]
 	if !ok {
-		return RelatedPage{}, fmt.Errorf("malformed related response: expected JSON:API data array")
+		return RelatedPage{}, fmt.Errorf("malformed related response: missing JSON:API data")
 	}
 
-	result := make([]daptinClient.JsonApiObject, 0, len(data))
-	for _, item := range data {
-		if m, ok := item.(map[string]interface{}); ok {
-			result = append(result, m)
-		}
-	}
 	meta, _ := responseObject["meta"].(map[string]interface{})
-	return RelatedPage{Rows: result, Meta: meta}, nil
+	switch value := data.(type) {
+	case nil:
+		return RelatedPage{Rows: []daptinClient.JsonApiObject{}, Meta: meta, ToOne: true}, nil
+	case map[string]interface{}:
+		return RelatedPage{Rows: []daptinClient.JsonApiObject{value}, Meta: meta, ToOne: true}, nil
+	case []interface{}:
+		rows := make([]daptinClient.JsonApiObject, 0, len(value))
+		for _, item := range value {
+			if m, ok := item.(map[string]interface{}); ok {
+				rows = append(rows, m)
+			}
+		}
+		return RelatedPage{Rows: rows, Meta: meta}, nil
+	default:
+		return RelatedPage{}, fmt.Errorf("malformed related response: expected JSON:API data array, object or null")
+	}
 }
 
 func buildRelatedURL(endpoint, entityName, referenceId, relationColumn string, parameters daptinClient.DaptinQueryParameters) string {

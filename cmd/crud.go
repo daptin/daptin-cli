@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"strings"
 
@@ -381,7 +382,12 @@ func relatedCommand(appCtx *AppContext) *cli.Command {
 				return err
 			}
 
-			rows := client.MapArray(result, "attributes")
+			rows := make([]map[string]interface{}, 0, len(result))
+			for _, resource := range result {
+				if attrs := relatedAttributes(resource); attrs != nil {
+					rows = append(rows, attrs)
+				}
+			}
 			if appCtx.Quiet {
 				return printRefs(rows)
 			}
@@ -391,6 +397,21 @@ func relatedCommand(appCtx *AppContext) *cli.Command {
 			return appCtx.Renderer.RenderArray(rows)
 		},
 	}
+}
+
+// A JSON:API resource identifier may have only type and id. Use that id for
+// display and pagination without modifying the resource returned by the client.
+func relatedAttributes(resource daptinClient.JsonApiObject) map[string]interface{} {
+	attrs, _ := resource["attributes"].(map[string]interface{})
+	ref, _ := attrs["reference_id"].(string)
+	id, _ := resource["id"].(string)
+	if ref != "" || id == "" {
+		return attrs
+	}
+	row := make(map[string]interface{}, len(attrs)+1)
+	maps.Copy(row, attrs)
+	row["reference_id"] = id
+	return row
 }
 
 func findAllRelated(appCtx *AppContext, entityName, referenceId, relation string, pageSize, maxPages int) ([]daptinClient.JsonApiObject, error) {
@@ -413,11 +434,7 @@ func findAllRelated(appCtx *AppContext, entityName, referenceId, relation string
 			return result, nil
 		}
 		for _, row := range page.Rows {
-			attrs, _ := row["attributes"].(map[string]interface{})
-			identity, _ := attrs["reference_id"].(string)
-			if identity == "" {
-				identity, _ = row["id"].(string)
-			}
+			identity, _ := relatedAttributes(row)["reference_id"].(string)
 			if identity == "" {
 				return nil, fmt.Errorf("malformed related page %d: row has no reference_id", pageNumber)
 			}
@@ -427,7 +444,7 @@ func findAllRelated(appCtx *AppContext, entityName, referenceId, relation string
 			seen[identity] = true
 			result = append(result, row)
 		}
-		if len(page.Rows) < pageSize {
+		if page.ToOne || len(page.Rows) < pageSize {
 			return result, nil
 		}
 	}

@@ -189,6 +189,12 @@ daptin-cli --scoped-relationships update-relation document <document_ref> usergr
 daptin-cli related document <document_ref> usergroup_id --columns relation_reference_id,permission
 ```
 
+`related` displays a single related object as one row and a null relationship
+as zero rows. JSON output is always an array. `--quiet` prints each target's
+`reference_id` (falling back to the JSON:API `id`) and prints nothing for an
+empty relationship. Pagination parameters are sent with the request, but
+`--all` stops after a single object or null, even with `--page-size 1`.
+
 Relationship attribute writes require Daptin **v0.13.79 or a compatible server**.
 Enable `--scoped-relationships` after confirming server support. Attribute
 writes target one link through the public relationship endpoint. For group

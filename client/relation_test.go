@@ -44,15 +44,37 @@ func TestFindRelatedForwardsPagination(t *testing.T) {
 	}
 }
 
-func TestFindRelatedRejectsMalformedData(t *testing.T) {
+func TestFindRelatedPagePreservesMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"data":null}`))
+		_, _ = w.Write([]byte(`{"data":{"id":"p1","attributes":{"name":"Project"},"meta":{"role":"owner"}},"meta":{"source":"ticket"}}`))
 	}))
 	defer server.Close()
 
-	_, err := New(server.URL, "", false).FindRelated("world", "world-ref", "usergroup_id", nil)
-	if err == nil || !strings.Contains(err.Error(), "expected JSON:API data array") {
-		t.Fatalf("expected malformed response error, got %v", err)
+	page, err := New(server.URL, "", false).FindRelatedPage("ticket", "t1", "project_id", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Rows) != 1 || page.Rows[0]["id"] != "p1" || page.Meta["source"] != "ticket" {
+		t.Fatalf("unexpected page: %#v", page)
+	}
+	if meta, _ := page.Rows[0]["meta"].(map[string]interface{}); meta["role"] != "owner" {
+		t.Fatalf("missing resource metadata: %#v", page.Rows[0])
+	}
+}
+
+func TestFindRelatedRejectsMalformedData(t *testing.T) {
+	for _, body := range []string{`{}`, `{"data":false}`, `{"data":"unexpected"}`} {
+		t.Run(body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+
+			_, err := New(server.URL, "", false).FindRelated("world", "world-ref", "usergroup_id", nil)
+			if err == nil || !strings.Contains(err.Error(), "malformed related response") {
+				t.Fatalf("expected malformed response error, got %v", err)
+			}
+		})
 	}
 }
 
